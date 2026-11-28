@@ -8,6 +8,17 @@ ROOT = Path(__file__).parents[1]
 INTEGRATION = ROOT / "custom_components" / "generic_thermostat_plus"
 
 
+def _string_values(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _string_values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _string_values(item)
+    elif isinstance(value, str):
+        yield value
+
+
 class RepositoryStructureTests(unittest.TestCase):
     def test_hacs_layout_and_unique_domain(self):
         manifest = json.loads((INTEGRATION / "manifest.json").read_text())
@@ -17,11 +28,19 @@ class RepositoryStructureTests(unittest.TestCase):
         self.assertTrue(hacs["name"])
         self.assertTrue((INTEGRATION / "translations" / "en.json").is_file())
 
-    def test_tolerances_use_tenths_in_config_flow(self):
+    def test_tolerances_use_tenths_in_config_flow_and_services(self):
         source = (INTEGRATION / "config_flow.py").read_text()
         self.assertGreaterEqual(source.count("unit_of_measurement=DEGREE, step=0.1"), 2)
         self.assertIn("CONF_COLD_TOLERANCE", source)
         self.assertIn("CONF_HOT_TOLERANCE", source)
+        services = (INTEGRATION / "services.yaml").read_text()
+        self.assertGreaterEqual(services.count("step: 0.1"), 3)
+
+    def test_config_flow_name_is_translated_as_plain_text(self):
+        for filename in ("strings.json", "translations/en.json"):
+            translations = json.loads((INTEGRATION / filename).read_text())
+            self.assertEqual(translations["config"]["step"]["user"]["data"]["name"], "Name")
+            self.assertFalse(any("[%key:" in value for value in _string_values(translations)))
 
     def test_services_are_documented_and_registered(self):
         services = (INTEGRATION / "services.yaml").read_text()

@@ -1,13 +1,19 @@
 {
   "domain": "generic_thermostat_plus",
   "name": "Generic Thermostat Plus",
-  "categories": ["helpers", "climate.thermostats_heating"],
+  "categories": [
+    "helpers",
+    "climate.thermostats_heating"
+  ],
   "codeowners": [],
   "config_flow": true,
-  "dependencies": ["sensor", "switch"],
+  "dependencies": [
+    "sensor",
+    "switch"
+  ],
   "documentation": "https://github.com/vladimirdarak/generic-thermostat-plus",
   "integration_type": "helper",
   "iot_class": "local_polling",
   "quality_scale": "internal",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }
