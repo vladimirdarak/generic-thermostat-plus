@@ -27,6 +27,20 @@ class RepositoryStructureTests(unittest.TestCase):
         self.assertTrue(manifest["config_flow"])
         self.assertTrue(hacs["name"])
         self.assertTrue((INTEGRATION / "translations" / "en.json").is_file())
+        self.assertTrue(manifest["import_executor"])
+
+    def test_climate_platform_uses_2026_11_compatible_service_api(self):
+        climate = (INTEGRATION / "climate.py").read_text()
+        for removed_symbol in ("TargetKey", "ClimateServiceArgument", "HomeAssistantService"):
+            self.assertNotIn(removed_symbol, climate)
+        for compatible_symbol in (
+            "ATTR_ENTITY_ID",
+            "ATTR_TEMPERATURE",
+            "ATTR_HVAC_MODE",
+            "SERVICE_TURN_ON",
+            "SERVICE_TURN_OFF",
+        ):
+            self.assertIn(compatible_symbol, climate)
 
     def test_tolerances_use_tenths_in_config_flow_and_services(self):
         source = (INTEGRATION / "config_flow.py").read_text()

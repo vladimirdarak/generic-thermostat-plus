@@ -15,17 +15,16 @@ import probatio
 import voluptuous as vol
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
     PRESET_NONE,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
-    ClimateServiceArgument,
     HVACAction,
     HVACMode,
     RestoreClimate,
 )
-from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -36,10 +35,11 @@ from homeassistant.const import (
     PRECISION_HALVES,
     PRECISION_TENTHS,
     PRECISION_WHOLE,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import (
@@ -544,7 +544,7 @@ class GenericThermostat(RestoreClimate):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
             return
         self._target_temp = temperature
         selected_preset = self._attr_preset_mode
@@ -552,7 +552,7 @@ class GenericThermostat(RestoreClimate):
             selected_preset = PRESET_NONE
             self._attr_preset_mode = self._presets_inv.get(temperature, PRESET_NONE)
         self._set_preset_temperature(selected_preset, temperature)
-        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(hvac_mode)
             return
         await self._async_control_heating(force=True)
@@ -762,7 +762,7 @@ class GenericThermostat(RestoreClimate):
 
     async def _async_heater_turn_on(self, keepalive: bool = False) -> None:
         """Turn heater toggleable device on."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self.heater_entity_id}
+        data: dict[str, Any] = {ATTR_ENTITY_ID: self.heater_entity_id}
         # Create a child context for the switch service call so we can
         # identify the resulting state change event as originating from us.
         # Don't set it as our own context — the climate entity's state changes
@@ -772,7 +772,7 @@ class GenericThermostat(RestoreClimate):
         self._last_context_id = new_context.id
         await self.hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.TURN_ON,
+            SERVICE_TURN_ON,
             data,
             context=new_context,
         )
@@ -794,7 +794,7 @@ class GenericThermostat(RestoreClimate):
 
     async def _async_heater_turn_off(self, keepalive: bool = False) -> None:
         """Turn heater toggleable device off."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self.heater_entity_id}
+        data: dict[str, Any] = {ATTR_ENTITY_ID: self.heater_entity_id}
         # Create a child context for the switch service call so we can
         # identify the resulting state change event as originating from us.
         # Don't set it as our own context — the climate entity's state changes
@@ -804,7 +804,7 @@ class GenericThermostat(RestoreClimate):
         self._last_context_id = new_context.id
         await self.hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.TURN_OFF,
+            SERVICE_TURN_OFF,
             data,
             context=new_context,
         )
