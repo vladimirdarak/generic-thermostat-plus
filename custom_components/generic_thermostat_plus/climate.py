@@ -412,6 +412,9 @@ class GenericThermostat(RestoreClimate):
                 STATE_UNAVAILABLE,
                 STATE_UNKNOWN,
             ):
+                self._last_toggled_time = switch_state.last_changed
+                if switch_state.state == STATE_ON:
+                    self._schedule_cycle_timer(switch_state.last_changed)
                 self.hass.async_create_task(
                     self._check_switch_initial_state(), eager_start=True
                 )
@@ -640,17 +643,20 @@ class GenericThermostat(RestoreClimate):
                 self._check_switch_initial_state(), eager_start=True
             )
 
-        # Update timestamp on toggle
-        self._last_toggled_time = new_state.last_changed
+        context_matches = new_state.context.id == self._last_context_id
+        self._last_context_id = None
 
-        # If the user toggles the switch, assume they want control and clear the timers.
-        # Note: If a manual interaction occurs within the 2s context window of a switch
-        # toggle initiated by us, we may not detect manual control. Users are advised to
-        # use the climate entity for reliable control, not the switch entity.
-        if new_state.context.id != self._last_context_id:
-            _LOGGER.debug("External switch change detected, clearing timers")
-            self._last_context_id = None
-            self._cancel_timers()
+        if old_state is None or old_state.state != new_state.state:
+            # Use the actual relay transition as the source of truth. Device
+            # integrations can report state with a different context than the
+            # service call, so a context mismatch must not cancel safety timers.
+            self._last_toggled_time = new_state.last_changed
+            if new_state.state == STATE_ON:
+                self._schedule_cycle_timer(new_state.last_changed)
+            else:
+                self._cancel_cycle_timer()
+            if not context_matches:
+                _LOGGER.debug("External switch state change detected")
         self.async_write_ha_state()
 
         if old_state is None:
@@ -724,10 +730,7 @@ class GenericThermostat(RestoreClimate):
             if self._is_device_active:
                 if (self.ac_mode and too_cold) or (not self.ac_mode and too_hot):
                     # Make sure it's past the `min_cycle_duration` before turning off
-                    if (
-                        self._last_toggled_time + self.min_cycle_duration <= now
-                        or force
-                    ):
+                    if self._last_toggled_time + self.min_cycle_duration <= now:
                         _LOGGER.debug("Turning off heater %s", self.heater_entity_id)
                         await self._async_heater_turn_off()
                     elif self._check_callback is None:
@@ -749,7 +752,7 @@ class GenericThermostat(RestoreClimate):
                     await self._async_heater_turn_on(keepalive=True)
             elif (self.ac_mode and too_hot) or (not self.ac_mode and too_cold):
                 # Make sure it's past the `cycle_cooldown` before turning on
-                if self._last_toggled_time + self.cycle_cooldown <= now or force:
+                if self._last_toggled_time + self.cycle_cooldown <= now:
                     _LOGGER.debug("Turning on heater %s", self.heater_entity_id)
                     await self._async_heater_turn_on()
                 elif self._check_callback is None:
@@ -787,6 +790,20 @@ class GenericThermostat(RestoreClimate):
             self._context_set = None
         return self._context
 
+    def _schedule_cycle_timer(self, started_at: datetime | None = None) -> None:
+        """Schedule the maximum continuous run-time shutoff."""
+        self._cancel_cycle_timer()
+        if not self.max_cycle_duration:
+            return
+
+        now = dt_util.utcnow()
+        deadline = (started_at or now) + self.max_cycle_duration
+        self._cycle_callback = async_call_later(
+            self.hass,
+            max(timedelta(), deadline - now),
+            partial(self._async_control_heating, force=True),
+        )
+
     async def _async_heater_turn_on(self, keepalive: bool = False) -> None:
         """Turn heater toggleable device on."""
         data: dict[str, Any] = {ATTR_ENTITY_ID: self.heater_entity_id}
@@ -812,12 +829,7 @@ class GenericThermostat(RestoreClimate):
                     "Scheduling maximum run-time shut-off for %s",
                     self._last_toggled_time + self.max_cycle_duration,
                 )
-                self._cancel_cycle_timer()
-                self._cycle_callback = async_call_later(
-                    self.hass,
-                    self.max_cycle_duration,
-                    partial(self._async_control_heating, force=True),
-                )
+                self._schedule_cycle_timer(self._last_toggled_time)
 
     async def _async_heater_turn_off(self, keepalive: bool = False) -> None:
         """Turn heater toggleable device off."""
