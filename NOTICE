@@ -1,0 +1,8 @@
+Generic Thermostat Plus includes and adapts code from:
+
+- Home Assistant Core Generic Thermostat, Copyright (c) Home Assistant contributors, Apache License 2.0.
+- General Thermostat by lmagyar, Copyright (c) lmagyar, Apache License 2.0.
+
+The upstream projects are available at:
+- https://github.com/home-assistant/core/tree/dev/homeassistant/components/generic_thermostat
+- https://github.com/lmagyar/homeassistant-custom-component-general-thermostat
