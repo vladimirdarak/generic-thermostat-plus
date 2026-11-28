@@ -2,10 +2,14 @@
 
 import json
 from pathlib import Path
+import sys
 import unittest
 
 ROOT = Path(__file__).parents[1]
 INTEGRATION = ROOT / "custom_components" / "generic_thermostat_plus"
+sys.path.insert(0, str(INTEGRATION))
+
+from preset_state import restore_unchanged_presets
 
 
 def _string_values(value):
@@ -67,6 +71,39 @@ class RepositoryStructureTests(unittest.TestCase):
         climate = (INTEGRATION / "climate.py").read_text()
         for key in ("CONF_MIN_DUR", "CONF_MAX_DUR", "CONF_DUR_COOLDOWN", "CONF_KEEP_ALIVE", "CONF_PRECISION", "CONF_TEMP_STEP"):
             self.assertIn(key, climate)
+
+    def test_changed_configured_preset_wins_over_old_entity_state(self):
+        values = restore_unchanged_presets(
+            ["none", "home"],
+            [20.0, 23.0],
+            ["none", "home"],
+            [20.0, 21.0],
+            {"none": None, "home": 21.0},
+            {"none": None, "home": 23.0},
+        )
+        self.assertEqual(values, [20.0, 23.0])
+
+    def test_runtime_preset_override_is_restored_when_config_is_unchanged(self):
+        values = restore_unchanged_presets(
+            ["none", "home"],
+            [20.0, 23.0],
+            ["none", "home"],
+            [20.0, 22.5],
+            {"none": None, "home": 22.0},
+            {"none": None, "home": 22.0},
+        )
+        self.assertEqual(values, [20.0, 22.5])
+
+    def test_old_entity_state_without_config_baseline_cannot_override_config(self):
+        values = restore_unchanged_presets(
+            ["none", "home"],
+            [20.0, 23.0],
+            ["none", "home"],
+            [20.0, 21.0],
+            None,
+            {"none": None, "home": 23.0},
+        )
+        self.assertEqual(values, [20.0, 23.0])
 
 
 if __name__ == "__main__":

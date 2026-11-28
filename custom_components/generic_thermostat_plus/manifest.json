@@ -16,5 +16,5 @@
   "iot_class": "local_polling",
   "import_executor": true,
   "quality_scale": "internal",
-  "version": "1.0.2"
+  "version": "1.0.3"
 }

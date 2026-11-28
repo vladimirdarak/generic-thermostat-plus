@@ -92,12 +92,15 @@ from .const import (
     ATTR_AUTO_UPDATE_PRESET_MODES,
     ATTR_COLD_TOLERANCE,
     ATTR_HOT_TOLERANCE,
+    ATTR_CONFIGURED_TOLERANCES,
+    ATTR_CONFIGURED_PRESET_TEMPERATURES,
     ATTR_PRESET_TEMPERATURES,
     CONF_AUTO_UPDATE_PRESET_MODES,
     SERVICE_SET_PRESET_TEMPERATURE,
     SERVICE_RESET_PRESET_TEMPERATURE,
     SERVICE_SET_TOLERANCE,
 )
+from .preset_state import restore_unchanged_presets
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -303,9 +306,18 @@ class GenericThermostat(RestoreClimate):
         self._attr_auto_update_preset_modes = (
             list(presets) if auto_update_preset_modes is None else auto_update_preset_modes
         )
-        self._attr_cold_tolerance = abs(cold_tolerance)
-        self._attr_hot_tolerance = abs(hot_tolerance)
-        self._attr_preset_temperatures = [target_temp or next(iter(presets.values()), None), *presets.values()]
+        self._attr_cold_tolerance = cold_tolerance
+        self._attr_hot_tolerance = hot_tolerance
+        default_target_temp = target_temp or next(iter(presets.values()), None)
+        self._attr_configured_tolerances = {
+            ATTR_COLD_TOLERANCE: cold_tolerance,
+            ATTR_HOT_TOLERANCE: hot_tolerance,
+        }
+        self._attr_configured_preset_temperatures = {
+            PRESET_NONE: default_target_temp,
+            **presets,
+        }
+        self._attr_preset_temperatures = [default_target_temp, *presets.values()]
         self.min_cycle_duration = min_cycle_duration or timedelta()
         self.max_cycle_duration = max_cycle_duration
         self.cycle_cooldown = cycle_cooldown or timedelta()
@@ -354,6 +366,8 @@ class GenericThermostat(RestoreClimate):
         return {
             ATTR_COLD_TOLERANCE: self._attr_cold_tolerance,
             ATTR_HOT_TOLERANCE: self._attr_hot_tolerance,
+            ATTR_CONFIGURED_TOLERANCES: self._attr_configured_tolerances,
+            ATTR_CONFIGURED_PRESET_TEMPERATURES: self._attr_configured_preset_temperatures,
             ATTR_AUTO_UPDATE_PRESET_MODES: self._attr_auto_update_preset_modes,
             ATTR_PRESET_TEMPERATURES: self._attr_preset_temperatures,
         }
@@ -409,18 +423,31 @@ class GenericThermostat(RestoreClimate):
 
         # Check If we have an old state
         if (old_state := await self.async_get_last_state()) is not None:
-            if old_state.attributes.get(ATTR_COLD_TOLERANCE) is not None:
-                self._attr_cold_tolerance = self._cold_tolerance = abs(float(old_state.attributes[ATTR_COLD_TOLERANCE]))
-            if old_state.attributes.get(ATTR_HOT_TOLERANCE) is not None:
-                self._attr_hot_tolerance = self._hot_tolerance = abs(float(old_state.attributes[ATTR_HOT_TOLERANCE]))
+            old_configured_tolerances = old_state.attributes.get(
+                ATTR_CONFIGURED_TOLERANCES
+            )
+            if old_configured_tolerances == self._attr_configured_tolerances:
+                if old_state.attributes.get(ATTR_COLD_TOLERANCE) is not None:
+                    self._attr_cold_tolerance = self._cold_tolerance = float(
+                        old_state.attributes[ATTR_COLD_TOLERANCE]
+                    )
+                if old_state.attributes.get(ATTR_HOT_TOLERANCE) is not None:
+                    self._attr_hot_tolerance = self._hot_tolerance = float(
+                        old_state.attributes[ATTR_HOT_TOLERANCE]
+                    )
             old_presets = old_state.attributes.get(ATTR_PRESET_TEMPERATURES)
             old_modes = old_state.attributes.get("preset_modes")
-            if old_presets and old_modes:
-                values = self._attr_preset_temperatures.copy()
-                for mode, value in zip(old_modes, old_presets):
-                    if mode in self._attr_preset_modes and value is not None:
-                        values[self._attr_preset_modes.index(mode)] = float(value)
-                self._attr_preset_temperatures = values
+            old_configured_presets = old_state.attributes.get(
+                ATTR_CONFIGURED_PRESET_TEMPERATURES
+            )
+            self._attr_preset_temperatures = restore_unchanged_presets(
+                self._attr_preset_modes,
+                self._attr_preset_temperatures,
+                old_modes,
+                old_presets,
+                old_configured_presets,
+                self._attr_configured_preset_temperatures,
+            )
             # If we have no initial temperature, restore
             if self._target_temp is None:
                 # If we have a previously saved temperature
@@ -873,11 +900,11 @@ class GenericThermostat(RestoreClimate):
     async def async_handle_set_tolerance_service(self, cold_tolerance: float | None = None, hot_tolerance: float | None = None) -> None:
         """Update tolerance values and immediately reevaluate the actuator."""
         if cold_tolerance is not None:
-            self._attr_cold_tolerance = abs(cold_tolerance)
-            self._cold_tolerance = abs(cold_tolerance)
+            self._attr_cold_tolerance = cold_tolerance
+            self._cold_tolerance = cold_tolerance
         if hot_tolerance is not None:
-            self._attr_hot_tolerance = abs(hot_tolerance)
-            self._hot_tolerance = abs(hot_tolerance)
+            self._attr_hot_tolerance = hot_tolerance
+            self._hot_tolerance = hot_tolerance
         await self._async_control_heating(force=True)
         self.async_write_ha_state()
 
