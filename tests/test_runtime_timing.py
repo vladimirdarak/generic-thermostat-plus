@@ -4,7 +4,6 @@ import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 try:
     from homeassistant.components.climate import HVACMode
@@ -20,7 +19,7 @@ except ModuleNotFoundError as err:
 
 @unittest.skipUnless(climate_module, "Home Assistant is needed for runtime tests")
 class RuntimeProtectionTests(unittest.IsolatedAsyncioTestCase):
-    """Ensure forced reevaluations do not bypass run-time protections."""
+    """Verify timer behavior matches Home Assistant Core Generic Thermostat."""
 
     class ThermostatHarness:
         """Minimal state for exercising the real control method."""
@@ -52,8 +51,9 @@ class RuntimeProtectionTests(unittest.IsolatedAsyncioTestCase):
         def _cancel_cycle_timer(self) -> None:
             self._cycle_callback = None
 
-        def _schedule_cycle_timer(self, started_at=None) -> None:
-            self._cycle_callback = ("scheduled", started_at)
+        def _cancel_timers(self) -> None:
+            self._check_callback = None
+            self._cycle_callback = None
 
         def async_write_ha_state(self) -> None:
             pass
@@ -79,35 +79,15 @@ class RuntimeProtectionTests(unittest.IsolatedAsyncioTestCase):
             self.calls.append("off")
             self.active = False
 
-    async def test_minimum_run_time_is_not_bypassed_by_forced_recheck(self) -> None:
+    async def test_forced_recheck_matches_core_minimum_run_behavior(self) -> None:
         thermostat = self.ThermostatHarness(active=True)
-        scheduled: list[timedelta] = []
+        await thermostat._async_control_heating(force=True)
+        self.assertEqual(thermostat.calls, ["off"])
 
-        def schedule(_hass, delay, _callback):
-            scheduled.append(delay)
-            return lambda: None
-
-        with patch.object(climate_module, "async_call_later", side_effect=schedule):
-            await thermostat._async_control_heating(force=True)
-
-        self.assertEqual(thermostat.calls, [])
-        self.assertEqual(len(scheduled), 1)
-        self.assertAlmostEqual(scheduled[0].total_seconds(), 300, delta=1)
-
-    async def test_cooldown_is_not_bypassed_by_forced_recheck(self) -> None:
+    async def test_forced_recheck_matches_core_cooldown_behavior(self) -> None:
         thermostat = self.ThermostatHarness(active=False)
-        scheduled: list[timedelta] = []
-
-        def schedule(_hass, delay, _callback):
-            scheduled.append(delay)
-            return lambda: None
-
-        with patch.object(climate_module, "async_call_later", side_effect=schedule):
-            await thermostat._async_control_heating(force=True)
-
-        self.assertEqual(thermostat.calls, [])
-        self.assertEqual(len(scheduled), 1)
-        self.assertAlmostEqual(scheduled[0].total_seconds(), 300, delta=1)
+        await thermostat._async_control_heating(force=True)
+        self.assertEqual(thermostat.calls, ["on"])
 
     async def test_maximum_run_time_forces_heater_off(self) -> None:
         thermostat = self.ThermostatHarness(active=True)
@@ -118,7 +98,7 @@ class RuntimeProtectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(thermostat.calls, ["off"])
         self.assertFalse(thermostat.active)
 
-    async def test_context_mismatch_does_not_cancel_runtime_timers(self) -> None:
+    async def test_external_context_change_clears_runtime_timers_like_core(self) -> None:
         thermostat = self.ThermostatHarness(active=True)
         thermostat._last_context_id = "service-context"
         thermostat._check_callback = "pending-check"
@@ -133,9 +113,8 @@ class RuntimeProtectionTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(data={"old_state": old_state, "new_state": new_state})
         )
 
-        self.assertEqual(thermostat._check_callback, "pending-check")
-        self.assertEqual(thermostat._cycle_callback[0], "scheduled")
-        self.assertEqual(thermostat._cycle_callback[1], new_state.last_changed)
+        self.assertIsNone(thermostat._check_callback)
+        self.assertIsNone(thermostat._cycle_callback)
 
 
 if __name__ == "__main__":

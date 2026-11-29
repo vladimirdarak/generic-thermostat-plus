@@ -11,7 +11,7 @@ import probatio
 from homeassistant.components import fan, switch
 from homeassistant.components.climate import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
-from homeassistant.const import CONF_NAME, DEGREE, UnitOfTemperature
+from homeassistant.const import CONF_ICON, CONF_NAME, DEGREE, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.schema_config_entry_flow import (
@@ -53,6 +53,9 @@ OPTIONS_SCHEMA = {
     ),
     probatio.Required(CONF_HEATER): selector.EntitySelector(
         selector.EntitySelectorConfig(domain=[fan.DOMAIN, switch.DOMAIN])
+    ),
+    probatio.Optional(CONF_ICON): selector.IconSelector(
+        selector.IconSelectorConfig()
     ),
     probatio.Required(
         CONF_COLD_TOLERANCE, default=DEFAULT_TOLERANCE

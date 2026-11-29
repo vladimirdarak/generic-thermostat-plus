@@ -21,6 +21,7 @@ The integration retains the upstream controls: minimum and maximum run times, cy
 - Preset temperatures can automatically follow dial changes for selected presets.
 - Tolerances are exposed as state attributes, restored after restart, and can be changed at runtime.
 - Additional presets `boost` and `reduce` are available when configured.
+- The thermostat can use a custom icon and is linked to the heater's device in Home Assistant.
 
 ### Services
 
