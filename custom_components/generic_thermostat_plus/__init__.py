@@ -4,6 +4,10 @@
 
 import logging
 
+# Import the climate platform while the integration is loaded in Home Assistant's
+# import executor, instead of letting platform setup import it in the event loop.
+from .climate import GenericThermostat as _GenericThermostat
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er

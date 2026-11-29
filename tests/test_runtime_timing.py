@@ -117,5 +117,83 @@ class RuntimeProtectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(thermostat._cycle_callback)
 
 
+@unittest.skipUnless(climate_module, "Home Assistant is needed for preset tests")
+class PresetAndToleranceTests(unittest.IsolatedAsyncioTestCase):
+    """Verify the additional preset and tolerance behavior from lmagyar."""
+
+    class ThermostatHarness:
+        def __init__(self, auto_update_preset_modes: list[str]) -> None:
+            self._attr_preset_mode = "home"
+            self._attr_preset_modes = ["none", "home", "away"]
+            self._attr_preset_temperatures = [20.0, 22.0, 17.0]
+            self._attr_auto_update_preset_modes = auto_update_preset_modes
+            self._attr_supported_features = climate_module.ClimateEntityFeature.PRESET_MODE
+            self._target_temp = 22.0
+            self._presets = {"home": 22.0, "away": 17.0}
+            self._attr_cold_tolerance = self._cold_tolerance = 0.3
+            self._attr_hot_tolerance = self._hot_tolerance = 0.3
+            self._control_force = None
+            self.state_writes = 0
+
+        async def async_set_temperature(self, **kwargs):
+            await climate_module.GenericThermostat.async_set_temperature(self, **kwargs)
+
+        async def async_set_preset_temperature(self, preset_mode, temperature):
+            await climate_module.GenericThermostat.async_set_preset_temperature(
+                self, preset_mode, temperature
+            )
+
+        async def async_handle_set_tolerance_service(
+            self, cold_tolerance=None, hot_tolerance=None
+        ):
+            await climate_module.GenericThermostat.async_handle_set_tolerance_service(
+                self, cold_tolerance, hot_tolerance
+            )
+
+        async def _async_control_heating(self, force=False):
+            self._control_force = force
+
+        def _set_preset_temperature(self, preset_mode, temperature):
+            climate_module.GenericThermostat._set_preset_temperature(
+                self, preset_mode, temperature
+            )
+
+        def _set_preset_mode_based_on_target_temperature(self):
+            climate_module.GenericThermostat._set_preset_mode_based_on_target_temperature(
+                self
+            )
+
+        def async_write_ha_state(self):
+            self.state_writes += 1
+
+    async def test_dial_updates_selected_auto_update_preset(self):
+        thermostat = self.ThermostatHarness(["home"])
+
+        await thermostat.async_set_temperature(temperature=23.0)
+
+        self.assertEqual(thermostat._target_temp, 23.0)
+        self.assertEqual(thermostat._attr_preset_temperatures[1], 23.0)
+        self.assertEqual(thermostat._attr_preset_mode, "home")
+
+    async def test_dial_selects_matching_fixed_preset(self):
+        thermostat = self.ThermostatHarness([])
+
+        await thermostat.async_set_temperature(temperature=17.0)
+
+        self.assertEqual(thermostat._attr_preset_mode, "away")
+        self.assertEqual(thermostat._attr_preset_temperatures[0], 17.0)
+
+    async def test_tolerance_service_keeps_signed_values(self):
+        thermostat = self.ThermostatHarness(["home"])
+
+        await thermostat.async_handle_set_tolerance_service(
+            cold_tolerance=-0.2, hot_tolerance=0.1
+        )
+
+        self.assertEqual(thermostat._cold_tolerance, -0.2)
+        self.assertEqual(thermostat._hot_tolerance, 0.1)
+        self.assertTrue(thermostat._control_force)
+
+
 if __name__ == "__main__":
     unittest.main()

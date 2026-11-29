@@ -1,5 +1,6 @@
 """Adds support for generic thermostat units.
 
+DEVELOPMENT OF THE GENERIC THERMOSTAT INTEGRATION IS FROZEN.
 """
 
 import asyncio
@@ -17,6 +18,7 @@ import voluptuous as vol
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
+    ATTR_PRESET_MODES,
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
     PRESET_NONE,
     ClimateEntityFeature,
@@ -54,13 +56,8 @@ from homeassistant.core import (
     State,
     callback,
 )
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import entity_platform
-from homeassistant.helpers.device import (
-    async_device_info_to_link_from_entity,
-    async_entity_id_to_device,
-)
-from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers import config_validation as cv, entity_platform
+from homeassistant.helpers.device import async_device_info_to_link_from_entity
 from homeassistant.helpers.entity import CONTEXT_RECENT_TIME_SECONDS
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
@@ -76,7 +73,14 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, VolDictT
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ATTR_AUTO_UPDATE_PRESET_MODES,
+    ATTR_COLD_TOLERANCE,
+    ATTR_CONFIGURED_PRESET_TEMPERATURES,
+    ATTR_CONFIGURED_TOLERANCES,
+    ATTR_HOT_TOLERANCE,
+    ATTR_PRESET_TEMPERATURES,
     CONF_AC_MODE,
+    CONF_AUTO_UPDATE_PRESET_MODES,
     CONF_COLD_TOLERANCE,
     CONF_DUR_COOLDOWN,
     CONF_HEATER,
@@ -93,22 +97,15 @@ from .const import (
     DEFAULT_TOLERANCE,
     DOMAIN,
     PLATFORMS,
-    ATTR_AUTO_UPDATE_PRESET_MODES,
-    ATTR_COLD_TOLERANCE,
-    ATTR_HOT_TOLERANCE,
-    ATTR_CONFIGURED_TOLERANCES,
-    ATTR_CONFIGURED_PRESET_TEMPERATURES,
-    ATTR_PRESET_TEMPERATURES,
-    CONF_AUTO_UPDATE_PRESET_MODES,
-    SERVICE_SET_PRESET_TEMPERATURE,
     SERVICE_RESET_PRESET_TEMPERATURE,
+    SERVICE_SET_PRESET_TEMPERATURE,
     SERVICE_SET_TOLERANCE,
 )
 from .preset_state import restore_unchanged_presets
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_NAME = "Generic Thermostat Plus"
+DEFAULT_NAME = "Generic Thermostat"
 
 CONF_INITIAL_HVAC_MODE = "initial_hvac_mode"
 CONF_TARGET_TEMP = "target_temp"
@@ -124,7 +121,7 @@ PLATFORM_SCHEMA_COMMON = probatio.Schema(
         probatio.Required(CONF_SENSOR): cv.entity_id,
         probatio.Optional(CONF_AC_MODE): cv.boolean,
         probatio.Optional(CONF_AUTO_UPDATE_PRESET_MODES): probatio.All(
-            cv.ensure_list_csv, [probatio.In(CONF_PRESETS)]
+            cv.ensure_list_csv, [probatio.In(CONF_PRESETS.keys())]
         ),
         probatio.Optional(CONF_MAX_TEMP): probatio.Coerce(float),
         probatio.Optional(CONF_MIN_DUR): cv.positive_time_period,
@@ -143,7 +140,6 @@ PLATFORM_SCHEMA_COMMON = probatio.Schema(
         probatio.Optional(CONF_INITIAL_HVAC_MODE): probatio.In(
             [HVACMode.COOL, HVACMode.HEAT, HVACMode.OFF]
         ),
-        probatio.Optional(CONF_ICON): cv.icon,
         probatio.Optional(CONF_PRECISION): probatio.All(
             probatio.Coerce(float),
             probatio.In([PRECISION_TENTHS, PRECISION_HALVES, PRECISION_WHOLE]),
@@ -153,6 +149,7 @@ PLATFORM_SCHEMA_COMMON = probatio.Schema(
             probatio.In([PRECISION_TENTHS, PRECISION_HALVES, PRECISION_WHOLE]),
         ),
         probatio.Optional(CONF_UNIQUE_ID): cv.string,
+        probatio.Optional(CONF_ICON): cv.icon,
         **PRESETS_SCHEMA,
     }
 )
@@ -172,7 +169,6 @@ async def async_setup_entry(
         PLATFORM_SCHEMA_COMMON(dict(config_entry.options)),
         config_entry.entry_id,
         async_add_entities,
-        device=async_entity_id_to_device(hass, config_entry.options[CONF_HEATER]),
     )
 
 
@@ -195,7 +191,6 @@ async def _async_setup_config(
     config: Mapping[str, Any],
     unique_id: str | None,
     async_add_entities: AddEntitiesCallback | AddConfigEntryEntitiesCallback,
-    device: AnyDeviceEntry | None = None,
 ) -> None:
     """Set up the generic thermostat platform."""
 
@@ -206,7 +201,9 @@ async def _async_setup_config(
     max_temp: float | None = config.get(CONF_MAX_TEMP)
     target_temp: float | None = config.get(CONF_TARGET_TEMP)
     ac_mode: bool | None = config.get(CONF_AC_MODE)
-    auto_update_preset_modes: list[str] | None = config.get(CONF_AUTO_UPDATE_PRESET_MODES)
+    auto_update_preset_modes: list[str] | None = config.get(
+        CONF_AUTO_UPDATE_PRESET_MODES
+    )
     min_cycle_duration: timedelta | None = config.get(CONF_MIN_DUR)
     max_cycle_duration: timedelta | None = config.get(CONF_MAX_DUR)
     cycle_cooldown: timedelta | None = config.get(CONF_DUR_COOLDOWN)
@@ -217,17 +214,20 @@ async def _async_setup_config(
     presets: dict[str, float] = {
         key: config[value] for key, value in CONF_PRESETS.items() if value in config
     }
-    if auto_update_preset_modes is not None:
-        auto_update_preset_modes = [mode for mode in auto_update_preset_modes if mode in presets]
     precision: float | None = config.get(CONF_PRECISION)
     target_temperature_step: float | None = config.get(CONF_TEMP_STEP)
     icon: str | None = config.get(CONF_ICON)
-    device_info = async_device_info_to_link_from_entity(hass, heater_entity_id)
     unit = hass.config.units.temperature_unit
+
+    if auto_update_preset_modes is not None:
+        auto_update_preset_modes = [
+            mode for mode in auto_update_preset_modes if mode in presets
+        ]
 
     async_add_entities(
         [
             GenericThermostat(
+                hass=hass,
                 name=name,
                 heater_entity_id=heater_entity_id,
                 sensor_entity_id=sensor_entity_id,
@@ -235,7 +235,6 @@ async def _async_setup_config(
                 max_temp=max_temp,
                 target_temp=target_temp,
                 ac_mode=ac_mode,
-                auto_update_preset_modes=auto_update_preset_modes,
                 min_cycle_duration=min_cycle_duration,
                 max_cycle_duration=max_cycle_duration,
                 cycle_cooldown=cycle_cooldown,
@@ -244,13 +243,12 @@ async def _async_setup_config(
                 keep_alive=keep_alive,
                 initial_hvac_mode=initial_hvac_mode,
                 presets=presets,
+                auto_update_preset_modes=auto_update_preset_modes,
                 precision=precision,
                 target_temperature_step=target_temperature_step,
                 icon=icon,
                 unit=unit,
                 unique_id=unique_id,
-                device=device,
-                device_info=device_info,
             )
         ]
     )
@@ -258,32 +256,57 @@ async def _async_setup_config(
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(
         SERVICE_SET_PRESET_TEMPERATURE,
-        vol.Schema({vol.Required(ATTR_PRESET_MODE): cv.string, vol.Required(ATTR_TEMPERATURE): vol.Coerce(float)}),
+        {
+            probatio.Required(ATTR_PRESET_MODE): cv.string,
+            probatio.Required(ATTR_TEMPERATURE): probatio.Coerce(float),
+        },
         "async_handle_set_preset_temperature_service",
         [ClimateEntityFeature.PRESET_MODE, ClimateEntityFeature.TARGET_TEMPERATURE],
     )
     platform.async_register_entity_service(
         SERVICE_RESET_PRESET_TEMPERATURE,
-        vol.Schema({vol.Optional(ATTR_PRESET_MODE): cv.string}),
+        {probatio.Optional(ATTR_PRESET_MODE): cv.string},
         "async_handle_reset_preset_temperature_service",
         [ClimateEntityFeature.PRESET_MODE, ClimateEntityFeature.TARGET_TEMPERATURE],
     )
     platform.async_register_entity_service(
         SERVICE_SET_TOLERANCE,
-        vol.Schema({vol.Optional(ATTR_COLD_TOLERANCE): vol.Coerce(float), vol.Optional(ATTR_HOT_TOLERANCE): vol.Coerce(float)}),
+        {
+            probatio.Optional(ATTR_COLD_TOLERANCE): probatio.Coerce(float),
+            probatio.Optional(ATTR_HOT_TOLERANCE): probatio.Coerce(float),
+        },
         "async_handle_set_tolerance_service",
         [ClimateEntityFeature.TARGET_TEMPERATURE],
     )
 
 
 class GenericThermostat(RestoreClimate):
-    """Representation of a Generic Thermostat Plus device."""
+    """Representation of a Generic Thermostat device."""
 
     _attr_should_poll = False
+    _attr_auto_update_preset_modes: list[str]
+    _attr_cold_tolerance: float
+    _attr_hot_tolerance: float
+    _attr_preset_temperatures: list[float | None]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the tolerance and preset values added by General Thermostat."""
+        attributes: dict[str, Any] = {
+            ATTR_COLD_TOLERANCE: self._attr_cold_tolerance,
+            ATTR_HOT_TOLERANCE: self._attr_hot_tolerance,
+            ATTR_CONFIGURED_TOLERANCES: self._attr_configured_tolerances,
+            ATTR_CONFIGURED_PRESET_TEMPERATURES: self._attr_configured_preset_temperatures,
+        }
+        if self._attr_supported_features & ClimateEntityFeature.PRESET_MODE:
+            attributes[ATTR_AUTO_UPDATE_PRESET_MODES] = self._attr_auto_update_preset_modes
+            attributes[ATTR_PRESET_TEMPERATURES] = self._attr_preset_temperatures
+        return attributes
 
     def __init__(
         self,
         *,
+        hass: HomeAssistant,
         name: str,
         heater_entity_id: str,
         sensor_entity_id: str,
@@ -291,7 +314,6 @@ class GenericThermostat(RestoreClimate):
         max_temp: float | None,
         target_temp: float | None,
         ac_mode: bool | None,
-        auto_update_preset_modes: list[str] | None,
         min_cycle_duration: timedelta | None,
         max_cycle_duration: timedelta | None,
         cycle_cooldown: timedelta | None,
@@ -300,37 +322,21 @@ class GenericThermostat(RestoreClimate):
         keep_alive: timedelta | None,
         initial_hvac_mode: HVACMode | None,
         presets: dict[str, float],
+        auto_update_preset_modes: list[str] | None,
         precision: float | None,
         target_temperature_step: float | None,
         icon: str | None,
         unit: UnitOfTemperature,
         unique_id: str | None,
-        device: AnyDeviceEntry | None = None,
-        device_info: Any | None = None,
     ) -> None:
         """Initialize the thermostat."""
         self._attr_name = name
         self.heater_entity_id = heater_entity_id
         self.sensor_entity_id = sensor_entity_id
-        self.device_entry = device
-        self._attr_device_info = device_info
-        self._attr_icon = icon
-        self.ac_mode = ac_mode
-        self._attr_auto_update_preset_modes = (
-            list(presets) if auto_update_preset_modes is None else auto_update_preset_modes
+        self._attr_device_info = async_device_info_to_link_from_entity(
+            hass, heater_entity_id
         )
-        self._attr_cold_tolerance = cold_tolerance
-        self._attr_hot_tolerance = hot_tolerance
-        default_target_temp = target_temp or next(iter(presets.values()), None)
-        self._attr_configured_tolerances = {
-            ATTR_COLD_TOLERANCE: cold_tolerance,
-            ATTR_HOT_TOLERANCE: hot_tolerance,
-        }
-        self._attr_configured_preset_temperatures = {
-            PRESET_NONE: default_target_temp,
-            **presets,
-        }
-        self._attr_preset_temperatures = [default_target_temp, *presets.values()]
+        self.ac_mode = ac_mode
         self.min_cycle_duration = min_cycle_duration or timedelta()
         self.max_cycle_duration = max_cycle_duration
         self.cycle_cooldown = cycle_cooldown or timedelta()
@@ -342,6 +348,12 @@ class GenericThermostat(RestoreClimate):
         # Context ID used to detect our own toggles
         self._last_context_id: str | None = None
         self._hot_tolerance = hot_tolerance
+        self._attr_cold_tolerance = cold_tolerance
+        self._attr_hot_tolerance = hot_tolerance
+        self._attr_configured_tolerances = {
+            ATTR_COLD_TOLERANCE: cold_tolerance,
+            ATTR_HOT_TOLERANCE: hot_tolerance,
+        }
         self._keep_alive = keep_alive
         self._hvac_mode = initial_hvac_mode
         self._saved_target_temp = target_temp or next(iter(presets.values()), None)
@@ -360,6 +372,7 @@ class GenericThermostat(RestoreClimate):
         self._target_temp = target_temp
         self._attr_native_temperature_unit = unit
         self._attr_unique_id = unique_id
+        self._attr_icon = icon
         self._attr_supported_features = (
             ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TURN_OFF
@@ -371,17 +384,15 @@ class GenericThermostat(RestoreClimate):
         else:
             self._attr_preset_modes = [PRESET_NONE]
         self._presets = presets
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose live tolerance and editable preset values."""
-        return {
-            ATTR_COLD_TOLERANCE: self._attr_cold_tolerance,
-            ATTR_HOT_TOLERANCE: self._attr_hot_tolerance,
-            ATTR_CONFIGURED_TOLERANCES: self._attr_configured_tolerances,
-            ATTR_CONFIGURED_PRESET_TEMPERATURES: self._attr_configured_preset_temperatures,
-            ATTR_AUTO_UPDATE_PRESET_MODES: self._attr_auto_update_preset_modes,
-            ATTR_PRESET_TEMPERATURES: self._attr_preset_temperatures,
+        self._attr_auto_update_preset_modes = (
+            list(presets)
+            if auto_update_preset_modes is None
+            else auto_update_preset_modes
+        )
+        self._attr_preset_temperatures = [target_temp, *presets.values()]
+        self._attr_configured_preset_temperatures = {
+            PRESET_NONE: target_temp,
+            **presets,
         }
 
     @override
@@ -435,10 +446,10 @@ class GenericThermostat(RestoreClimate):
 
         # Check If we have an old state
         if (old_state := await self.async_get_last_state()) is not None:
-            old_configured_tolerances = old_state.attributes.get(
-                ATTR_CONFIGURED_TOLERANCES
-            )
-            if old_configured_tolerances == self._attr_configured_tolerances:
+            if (
+                old_state.attributes.get(ATTR_CONFIGURED_TOLERANCES)
+                == self._attr_configured_tolerances
+            ):
                 if old_state.attributes.get(ATTR_COLD_TOLERANCE) is not None:
                     self._attr_cold_tolerance = self._cold_tolerance = float(
                         old_state.attributes[ATTR_COLD_TOLERANCE]
@@ -447,19 +458,6 @@ class GenericThermostat(RestoreClimate):
                     self._attr_hot_tolerance = self._hot_tolerance = float(
                         old_state.attributes[ATTR_HOT_TOLERANCE]
                     )
-            old_presets = old_state.attributes.get(ATTR_PRESET_TEMPERATURES)
-            old_modes = old_state.attributes.get("preset_modes")
-            old_configured_presets = old_state.attributes.get(
-                ATTR_CONFIGURED_PRESET_TEMPERATURES
-            )
-            self._attr_preset_temperatures = restore_unchanged_presets(
-                self._attr_preset_modes,
-                self._attr_preset_temperatures,
-                old_modes,
-                old_presets,
-                old_configured_presets,
-                self._attr_configured_preset_temperatures,
-            )
             # If we have no initial temperature, restore
             if self._target_temp is None:
                 # If we have a previously saved temperature
@@ -488,13 +486,20 @@ class GenericThermostat(RestoreClimate):
                 self._attr_preset_mode = old_state.attributes.get(
                     ClimateEntityStateAttribute.PRESET_MODE
                 )
+            if (
+                (old_modes := old_state.attributes.get(ATTR_PRESET_MODES)) is not None
+                and (old_temperatures := old_state.attributes.get(ATTR_PRESET_TEMPERATURES)) is not None
+            ):
+                self._attr_preset_temperatures = restore_unchanged_presets(
+                    self._attr_preset_modes,
+                    self._attr_preset_temperatures,
+                    old_modes,
+                    old_temperatures,
+                    old_state.attributes.get(ATTR_CONFIGURED_PRESET_TEMPERATURES),
+                    self._attr_configured_preset_temperatures,
+                )
             if not self._hvac_mode and old_state.state:
                 self._hvac_mode = HVACMode(old_state.state)
-
-            if self._attr_preset_mode != PRESET_NONE and self._attr_preset_mode in self._attr_preset_modes:
-                self._target_temp = self._attr_preset_temperatures[self._attr_preset_modes.index(self._attr_preset_mode)]
-            elif self._target_temp is not None:
-                self._set_preset_temperature(PRESET_NONE, self._target_temp)
 
         else:
             # No previous state, try and restore defaults
@@ -510,6 +515,9 @@ class GenericThermostat(RestoreClimate):
         # Set default state to off
         if not self._hvac_mode:
             self._hvac_mode = HVACMode.OFF
+
+        if self._attr_preset_temperatures[0] is None:
+            self._set_preset_temperature(PRESET_NONE, self._target_temp)
 
     @property
     @override
@@ -632,20 +640,16 @@ class GenericThermostat(RestoreClimate):
         self.async_write_ha_state()
 
     async def _check_switch_initial_state(self) -> None:
-        """Restore thermostat control after startup."""
-        if self._hvac_mode == HVACMode.OFF:
-            if self._is_device_active:
-                _LOGGER.warning(
-                    (
-                        "The climate mode is OFF, but the switch device is ON. Turning off"
-                        " device %s"
-                    ),
-                    self.heater_entity_id,
-                )
-                await self._async_heater_turn_off()
-        else:
-            await self._async_control_heating(force=True)
-            self.async_write_ha_state()
+        """Prevent the device from keep running if HVACMode.OFF."""
+        if self._hvac_mode == HVACMode.OFF and self._is_device_active:
+            _LOGGER.warning(
+                (
+                    "The climate mode is OFF, but the switch device is ON. Turning off"
+                    " device %s"
+                ),
+                self.heater_entity_id,
+            )
+            await self._async_heater_turn_off()
 
     @callback
     def _async_switch_changed(self, event: Event[EventStateChangedData]) -> None:
@@ -671,11 +675,6 @@ class GenericThermostat(RestoreClimate):
             self._last_context_id = None
             self._cancel_timers()
         self.async_write_ha_state()
-
-        if old_state is None:
-            # Control was skipped while the heater had no state, resume it now.
-            # Done last so the timers it schedules are not cleared above.
-            self.hass.async_create_task(self._async_control_heating(), eager_start=True)
 
     @callback
     def _async_update_temp(self, state: State) -> None:
@@ -796,7 +795,7 @@ class GenericThermostat(RestoreClimate):
 
     async def _async_heater_turn_on(self, keepalive: bool = False) -> None:
         """Turn heater toggleable device on."""
-        data: dict[str, Any] = {ATTR_ENTITY_ID: self.heater_entity_id}
+        data = {ATTR_ENTITY_ID: self.heater_entity_id}
         # Create a child context for the switch service call so we can
         # identify the resulting state change event as originating from us.
         # Don't set it as our own context — the climate entity's state changes
@@ -805,10 +804,7 @@ class GenericThermostat(RestoreClimate):
         new_context = Context(parent_id=current_context.id if current_context else None)
         self._last_context_id = new_context.id
         await self.hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            SERVICE_TURN_ON,
-            data,
-            context=new_context,
+            HOMEASSISTANT_DOMAIN, SERVICE_TURN_ON, data, context=new_context
         )
         if not keepalive:
             # Update timestamp on turn on
@@ -828,7 +824,7 @@ class GenericThermostat(RestoreClimate):
 
     async def _async_heater_turn_off(self, keepalive: bool = False) -> None:
         """Turn heater toggleable device off."""
-        data: dict[str, Any] = {ATTR_ENTITY_ID: self.heater_entity_id}
+        data = {ATTR_ENTITY_ID: self.heater_entity_id}
         # Create a child context for the switch service call so we can
         # identify the resulting state change event as originating from us.
         # Don't set it as our own context — the climate entity's state changes
@@ -837,10 +833,7 @@ class GenericThermostat(RestoreClimate):
         new_context = Context(parent_id=current_context.id if current_context else None)
         self._last_context_id = new_context.id
         await self.hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            SERVICE_TURN_OFF,
-            data,
-            context=new_context,
+            HOMEASSISTANT_DOMAIN, SERVICE_TURN_OFF, data, context=new_context
         )
         if not keepalive:
             # Update timestamp on turn off
@@ -859,29 +852,28 @@ class GenericThermostat(RestoreClimate):
             # I don't think we need to call async_write_ha_state
             # if we didn't change the state
             return
+        self._attr_preset_mode = preset_mode
+        self._target_temp = self._attr_preset_temperatures[
+            self._attr_preset_modes.index(preset_mode)
+        ]
         if preset_mode == PRESET_NONE:
-            self._attr_preset_mode = PRESET_NONE
-            self._target_temp = self._attr_preset_temperatures[0]
             self._set_preset_mode_based_on_target_temperature()
-            await self._async_control_heating(force=True)
-        else:
-            self._attr_preset_mode = preset_mode
-            self._target_temp = self._attr_preset_temperatures[self._attr_preset_modes.index(preset_mode)]
-            if preset_mode not in self._attr_auto_update_preset_modes:
-                self._set_preset_temperature(PRESET_NONE, self._target_temp)
-            await self._async_control_heating(force=True)
+        elif preset_mode not in self._attr_auto_update_preset_modes:
+            self._set_preset_temperature(PRESET_NONE, self._target_temp)
+        await self._async_control_heating(force=True)
 
         self.async_write_ha_state()
 
     def _set_preset_temperature(self, preset_mode: str, temperature: float) -> None:
-        """Update one persisted preset temperature."""
-        if preset_mode in self._attr_preset_modes:
-            values = self._attr_preset_temperatures.copy()
-            values[self._attr_preset_modes.index(preset_mode)] = temperature
-            self._attr_preset_temperatures = values
+        """Update the stored temperature for a preset."""
+        index = self._attr_preset_modes.index(preset_mode)
+        if self._attr_preset_temperatures[index] != temperature:
+            temperatures = self._attr_preset_temperatures.copy()
+            temperatures[index] = temperature
+            self._attr_preset_temperatures = temperatures
 
     def _set_preset_mode_based_on_target_temperature(self) -> None:
-        """Select a non-auto-updating preset matching the target temperature."""
+        """Select a fixed preset matching the target temperature."""
         presets = {
             temperature: mode
             for mode, temperature in zip(
@@ -891,59 +883,74 @@ class GenericThermostat(RestoreClimate):
         }
         self._attr_preset_mode = presets.get(self._target_temp, PRESET_NONE)
 
-    async def async_handle_set_preset_temperature_service(self, preset_mode: str, temperature: float) -> None:
-        """Set a preset temperature through the integration service."""
-        if preset_mode not in self._presets and preset_mode != PRESET_NONE:
+    async def async_handle_set_preset_temperature_service(
+        self, preset_mode: str, temperature: float
+    ) -> None:
+        """Set a preset temperature through its entity service."""
+        if preset_mode not in self._attr_preset_modes:
             raise vol.Invalid(f"Unknown preset mode: {preset_mode}")
         if not self.min_temp <= temperature <= self.max_temp:
-            raise vol.Invalid(f"Temperature must be between {self.min_temp} and {self.max_temp}")
+            raise vol.Invalid(
+                f"Temperature must be between {self.min_temp} and {self.max_temp}"
+            )
         await self.async_set_preset_temperature(preset_mode, temperature)
 
     async def async_set_preset_temperature(
         self, preset_mode: str, temperature: float
     ) -> None:
-        """Set a preset temperature using the fork's preset update rules."""
+        """Set a preset temperature."""
         if (
             self._attr_preset_mode != PRESET_NONE
             and self._attr_preset_mode in self._attr_auto_update_preset_modes
         ):
             if preset_mode == self._attr_preset_mode:
-                await self.async_set_temperature(temperature=temperature)
+                await self.async_set_temperature(**{ATTR_TEMPERATURE: temperature})
             else:
                 self._set_preset_temperature(preset_mode, temperature)
                 self.async_write_ha_state()
         elif preset_mode == PRESET_NONE:
-            await self.async_set_temperature(temperature=temperature)
+            await self.async_set_temperature(**{ATTR_TEMPERATURE: temperature})
         elif preset_mode == self._attr_preset_mode:
             self._set_preset_temperature(preset_mode, temperature)
-            await self.async_set_temperature(temperature=temperature)
+            await self.async_set_temperature(**{ATTR_TEMPERATURE: temperature})
         else:
             self._set_preset_temperature(preset_mode, temperature)
             self._set_preset_mode_based_on_target_temperature()
             self.async_write_ha_state()
 
-    async def async_handle_reset_preset_temperature_service(self, preset_mode: str | None = None) -> None:
-        """Reset one or all presets to their configured values."""
+    async def async_handle_reset_preset_temperature_service(
+        self, preset_mode: str | None = None
+    ) -> None:
+        """Reset one preset or all preset temperatures."""
         if preset_mode is not None and preset_mode not in self._presets:
             raise vol.Invalid(f"Unknown preset mode: {preset_mode}")
-        if preset_mode is None:
-            self._attr_preset_temperatures = [self._attr_preset_temperatures[0], *self._presets.values()]
-            if self._attr_preset_mode != PRESET_NONE:
-                await self.async_set_temperature(temperature=self._presets[self._attr_preset_mode])
-            else:
-                self._set_preset_mode_based_on_target_temperature()
-                self.async_write_ha_state()
+        if preset_mode is not None:
+            await self.async_set_preset_temperature(
+                preset_mode, self._presets[preset_mode]
+            )
+            return
+        self._attr_preset_temperatures = [
+            self._attr_preset_temperatures[0],
+            *self._presets.values(),
+        ]
+        if self._attr_preset_mode != PRESET_NONE:
+            await self.async_set_temperature(
+                **{ATTR_TEMPERATURE: self._presets[self._attr_preset_mode]}
+            )
         else:
-            await self.async_handle_set_preset_temperature_service(preset_mode, self._presets[preset_mode])
+            self._set_preset_mode_based_on_target_temperature()
+            self.async_write_ha_state()
 
-    async def async_handle_set_tolerance_service(self, cold_tolerance: float | None = None, hot_tolerance: float | None = None) -> None:
-        """Update tolerance values and immediately reevaluate the actuator."""
+    async def async_handle_set_tolerance_service(
+        self,
+        cold_tolerance: float | None = None,
+        hot_tolerance: float | None = None,
+    ) -> None:
+        """Update tolerances and reevaluate the thermostat."""
         if cold_tolerance is not None:
-            self._attr_cold_tolerance = cold_tolerance
-            self._cold_tolerance = cold_tolerance
+            self._attr_cold_tolerance = self._cold_tolerance = cold_tolerance
         if hot_tolerance is not None:
-            self._attr_hot_tolerance = hot_tolerance
-            self._hot_tolerance = hot_tolerance
+            self._attr_hot_tolerance = self._hot_tolerance = hot_tolerance
         if cold_tolerance is not None or hot_tolerance is not None:
             await self._async_control_heating(force=True)
             self.async_write_ha_state()

@@ -11,7 +11,7 @@ A standalone Home Assistant custom integration combining the built in Generic Th
 
 ## Configuration
 
-Use the config flow in Home Assistant. Select a temperature sensor and heater/cooler entity, choose heat or cooling behavior, then configure target limits, cycle timing, precision, and any preset temperatures. `cold_tolerance` and `hot_tolerance` use 0.1 degree increments. The optional **Auto update preset modes** setting controls which selected preset temperatures follow changes made from the thermostat dial; when omitted, all configured presets are updated.
+Use the config flow in Home Assistant. Select a temperature sensor and heater/cooler entity, choose heat or cooling behavior, then configure target limits, cycle timing, precision, and any preset temperatures. `cold_tolerance` and `hot_tolerance` use 0.1 degree increments and support signed values. The optional **Auto update preset modes** setting controls which selected preset temperatures follow changes made from the thermostat dial; when omitted, all configured presets are updated.
 
 The integration retains the upstream controls: minimum and maximum run times, cycle cooldown, keep-alive, initial HVAC mode, target temperature limits, target temperature step, precision, presets, and heater/sensor entity tracking.
 

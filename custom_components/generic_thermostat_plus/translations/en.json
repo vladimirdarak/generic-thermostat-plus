@@ -104,7 +104,9 @@
           "comfort_temp": "Comfort",
           "eco_temp": "Eco",
           "home_temp": "Home",
-          "sleep_temp": "Sleep"
+          "sleep_temp": "Sleep",
+          "boost_temp": "Boost",
+          "reduce_temp": "Reduce"
         },
         "title": "Temperature presets"
       }
@@ -150,6 +152,19 @@
         "hot_tolerance": {
           "name": "Hot tolerance",
           "description": "Temperature difference that stops heating or cooling."
+        }
+      }
+    }
+  },
+  "entity": {
+    "climate": {
+      "generic_thermostat_plus": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "reduce": "Reduce"
+            }
+          }
         }
       }
     }
