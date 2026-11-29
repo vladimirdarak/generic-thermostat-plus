@@ -59,7 +59,9 @@ class RepositoryStructureTests(unittest.TestCase):
         self.assertIn("CONF_HOT_TOLERANCE", source)
         services = (INTEGRATION / "services.yaml").read_text()
         self.assertGreaterEqual(services.count("step: 0.1"), 3)
-        self.assertGreaterEqual(services.count("min: -99"), 2)
+        tolerance_service = services.split("set_tolerance:", 1)[1]
+        self.assertNotIn("min:", tolerance_service)
+        self.assertNotIn("max:", tolerance_service)
 
     def test_config_flow_name_is_translated_as_plain_text(self):
         for filename in ("strings.json", "translations/en.json"):
